@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PoE2 Trade Bucket
 // @namespace    poe2-trade-bucket
-// @version      1.1
+// @version      1.2
 // @description  Keep many PoE2 trade searches in one bucket, run them all live with one button, and see every hit in one list. Optional auto-teleport per search. Works on phones.
 // @match        https://pathofexile2.com/*
 // @updateURL    https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-trade-bucket.user.js
@@ -14,7 +14,7 @@
     'use strict';
 
     // ---------- Constants ----------
-    const VERSION = '1.1';
+    const VERSION = '1.2';
     const API = '/api/trade';
     const MAX_LIVE = 20;               // the trade site allows this many live searches at once
     const CONNECT_GAP_MS = 1500;       // pause between two connections, to stay clear of the site's limits
@@ -213,6 +213,7 @@
         notice('');
         log('START', { version: VERSION, searches: enabled.length });
         keepAwake();
+        loadSiteUi();
         enabled.forEach(connectSearch);
         refreshStatus();
     }
@@ -404,6 +405,7 @@
 
     function removeHit(hit) {
         hits.delete(hit.id);
+        dropItemBox(hit);
         hit.card?.remove();
     }
 
@@ -577,18 +579,105 @@
     }
 
     const MOD_GROUPS = [
-        ['enchantMods', 'enchant'], ['runeMods', 'enchant'], ['implicitMods', 'implicit'], ['fracturedMods', 'fractured'],
-        ['explicitMods', ''], ['mutatedMods', ''], ['craftedMods', 'enchant'], ['desecratedMods', 'desecrated'],
+        ['utilityMods', ''], ['enchantMods', 'enchant'], ['runeMods', 'enchant'], ['implicitMods', 'implicit'],
+        ['fracturedMods', 'fractured'], ['explicitMods', ''], ['mutatedMods', ''], ['craftedMods', 'enchant'],
+        ['desecratedMods', 'desecrated'], ['pseudoMods', ''],
     ];
 
+    // A mod is a text, an object with a description, or a list of those. Each can hold several lines.
+    const modText = mod => (Array.isArray(mod) ? mod.map(modText).join('\n') : typeof mod === 'string' ? mod : mod?.description || '');
+
+    // Plain list of the item's stats. Only shown when the site's own item box cannot be used.
     function modLines(item) {
         const out = [];
-        for (const p of item.properties || []) if (p.values?.length) out.push(['prop', propertyText(p)]);
-        for (const p of item.grantedSkills || []) out.push(['prop', propertyText(p)]);
+        for (const p of [...(item.properties || []), ...(item.grantedSkills || [])]) out.push(['prop', propertyText(p)]);
         for (const [field, cls] of MOD_GROUPS) {
-            for (const mod of item[field] || []) out.push([cls, plain(typeof mod === 'string' ? mod : mod.description)]);
+            for (const mod of item[field] || []) for (const line of modText(mod).split('\n')) if (line.trim()) out.push([cls, plain(line)]);
         }
         return out;
+    }
+
+    // The numbers the site shows below the item box.
+    const EXTRAS = [['dps', 'DPS'], ['pdps', 'Physical DPS'], ['edps', 'Elemental DPS'], ['ar', 'Armour'], ['ev', 'Evasion'], ['es', 'Energy Shield'], ['ward', 'Ward']];
+    function extraTexts(item) {
+        const ext = item.extended || {};
+        const out = EXTRAS.filter(([k]) => ext[k]).map(([k, label]) => `${label}: ${ext[k]}`);
+        if (ext.base_defence_percentile !== undefined) out.push(`Base Percentile: ${ext.base_defence_percentile}%`);
+        return out;
+    }
+
+    // ---------- The site's own item box ----------
+    // The trade page draws items with a Vue component called "ItemPopup". The same component is used here, so an
+    // item looks exactly like in the site's results. File names change with every site update, so the component
+    // and Vue's createApp are looked up by what they are, in the files the page has already loaded.
+    let siteUi = null; // { ItemPopup, createApp, provides }
+    let siteUiLoading = null;
+    let siteUiTriedAt = 0;
+
+    function loadSiteUi() {
+        if (siteUi || siteUiLoading || Date.now() - siteUiTriedAt < 10000) return;
+        siteUiTriedAt = Date.now();
+        siteUiLoading = findSiteUi().then(found => {
+            siteUi = found;
+            log('ITEM BOX of the site is ready');
+            [...hits.values()].forEach(drawHit);
+        }).catch(e => log('ITEM BOX of the site not available, showing plain text', { error: e.message }))
+            .finally(() => { siteUiLoading = null; });
+    }
+
+    async function findSiteUi() {
+        const app = document.querySelector('#app')?.__vue_app__;
+        if (!app) throw new Error('site app not found');
+        const isPopup = v => v && typeof v === 'object' && v.__name === 'ItemPopup' && typeof v.setup === 'function';
+        const isCreateApp = v => typeof v === 'function' && /\.createApp\(/.test(Function.prototype.toString.call(v));
+        const seen = new Set();
+        let ItemPopup, popupUrl, createApp;
+        const scan = urls => Promise.all(urls.filter(u => !seen.has(u)).map(async url => {
+            seen.add(url);
+            const module = await import(url).catch(() => ({}));
+            for (const v of Object.values(module)) {
+                if (isPopup(v)) [ItemPopup, popupUrl] = [v, url];
+                else if (isCreateApp(v)) createApp = v;
+            }
+        }));
+        await scan([
+            ...[...document.querySelectorAll('link[rel=modulepreload]')].map(l => l.href),
+            ...performance.getEntriesByType('resource').map(r => r.name),
+        ].filter(u => /^https:\/\/web\.poecdn\.com\/.*\.js$/.test(u)));
+        if (!ItemPopup) throw new Error('item component not found');
+        if (!createApp) { // it is one of the files the component itself uses
+            const source = await (await fetch(popupUrl)).text();
+            await scan([...source.matchAll(/from\s*"(\.[^"]+\.js)"/g)].map(m => new URL(m[1], popupUrl).href));
+        }
+        if (!createApp) throw new Error('createApp not found');
+        return { ItemPopup, createApp, provides: app._context.provides };
+    }
+
+    // Returns the element with the item box, or null when it cannot be drawn.
+    function makeItemBox(hit) {
+        if (!siteUi) { loadSiteUi(); return null; }
+        const box = el('div', { class: 'ptb-item', slot: `hit-${hit.id}` });
+        let error = null;
+        try {
+            const app = siteUi.createApp(siteUi.ItemPopup, { model: { ...hit.item, itemLevel: hit.item.itemLevel ?? hit.item.ilvl } });
+            Object.setPrototypeOf(app._context.provides, siteUi.provides); // language and other things the site hands down
+            app.config.errorHandler = e => { error = error || e; };
+            app.mount(box);
+            hit.boxApp = app;
+        } catch (e) { error = e; }
+        if (!error && box.querySelector('.item-popup')) {
+            hit.box = box;
+            return box;
+        }
+        log('ITEM BOX failed for an item, showing plain text', { id: hit.id, error: String(error) });
+        dropItemBox(hit);
+        return null;
+    }
+
+    function dropItemBox(hit) {
+        try { hit.boxApp?.unmount(); } catch (e) { /* already gone */ }
+        hit.box?.remove();
+        hit.boxApp = hit.box = null;
     }
 
     // ---------- Look ----------
@@ -626,16 +715,24 @@
         .tabs button.on { color: #e9cf9f; border-bottom-color: #e9cf9f; }
         .view { overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px; min-height: 120px; }
         .empty { color: #a99f8f; text-align: center; padding: 24px 8px; }
-        .hit { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 8px;
-               margin-bottom: 6px; background: #1b1814; border-left: 4px solid var(--c); border-radius: 4px; }
-        .hit img { width: 48px; height: 48px; object-fit: contain; }
+        .hit { display: grid; grid-template-columns: 48px minmax(0, 1fr); grid-template-areas: "icon side" "item item"; gap: 6px 10px;
+               align-items: start; padding: 8px; margin-bottom: 6px; background: #1b1814; border-left: 4px solid var(--c); border-radius: 4px; }
+        .hit .icon { grid-area: icon; width: 100%; max-height: 110px; object-fit: contain; }
+        .hit .item { grid-area: item; min-width: 0; }
+        .hit .side { grid-area: side; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+        .extra { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; margin-top: 4px; font-size: 12px; color: #a99f8f; }
+        @media (min-width: 640px) { /* same order as the site: picture, item, price */
+            .hit { grid-template-columns: 64px minmax(0, 1fr) 150px; grid-template-areas: "icon item side"; }
+            .hit .side { grid-template-columns: minmax(0, 1fr); }
+            .tp { max-width: none !important; width: 100%; }
+        }
         .name { font-weight: 600; overflow-wrap: anywhere; }
         .r1 { color: #8f8fff; } .r2 { color: #ffff77; } .r3 { color: #d9824a; }
         .price { font-weight: 700; color: #f0d59a; }
         .meta { color: #a99f8f; font-size: 12px; overflow-wrap: anywhere; }
         .tag { color: var(--c); font-weight: 600; margin-right: 6px; }
         .bad { color: #e06c5f; }
-        .mods { grid-column: 1 / -1; font-size: 12px; color: #9a9aff; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 12px; }
+        .mods { font-size: 12px; color: #9a9aff; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 12px; }
         .mods .prop { color: #a99f8f; } .mods .enchant { color: #b4b4ff; } .mods .fractured { color: #c9b27a; } .mods .desecrated { color: #a8c47a; }
         .tp { min-height: 44px; max-width: 130px; background: #3b2d14; border-color: #a97f35; color: #f3dca8; }
         .tp.done { background: #2f5a2a; opacity: 1; } .tp.demand { background: #7a4a12; color: #fff; }
@@ -696,6 +793,10 @@
         el('div', { class: 'line' }, el('button', { type: 'button', onclick: () => { [...hits.values()].forEach(removeHit); refreshStatus(); } }, 'Clear list')),
         ui.noHits, ui.list);
     root.append(el('style', {}, CSS), ui.wrap);
+    // Item boxes live outside the shadow root, in slots, so the site's own styles apply to them.
+    host.append(el('style', {}, `
+        #ptb-host .ptb-item { overflow-x: auto; font-family: FontinSmallCaps, Verdana, Arial, sans-serif; text-align: center; }
+        #ptb-host .ptb-item .item-popup { width: 100%; max-width: none; min-width: 0; box-sizing: border-box; }`));
 
     const TABS = { hits: 'Hits', searches: 'Searches', settings: 'Settings' };
     const tabButtons = Object.fromEntries(Object.entries(TABS).map(([id, label]) =>
@@ -768,19 +869,27 @@
         const { item, listing } = hit;
         const from = [...hit.searches].map(searchByKey).filter(Boolean);
         const flags = [item.corrupted && 'Corrupted', item.identified === false && 'Unidentified'].filter(Boolean).join(', ');
+        const sockets = item.sockets?.length;
+        dropItemBox(hit);
+        const box = state.settings.showMods ? makeItemBox(hit) : null;
+        const extras = extraTexts(item);
         hit.age = el('span');
         hit.button = el('button', { type: 'button', class: 'tp', onclick: () => manualTeleport(hit) });
         const card = el('div', { class: 'hit' },
-            item.icon ? el('img', { src: item.icon, alt: '' }) : el('span'),
-            el('div', {},
-                el('div', { class: `name r${item.frameType}` }, itemName(item)),
-                el('div', { class: 'price' }, listing.price ? priceKey(listing) : 'No price'),
-                el('div', { class: 'meta' },
-                    ...from.map(s => { const t = el('span', { class: 'tag' }, s.name); t.style.setProperty('--c', s.color); return t; }),
-                    [item.ilvl && `ilvl ${item.ilvl}`, listing.account?.name].filter(Boolean).join(', '), ' ', hit.age,
-                    flags ? el('span', { class: 'bad' }, ` ${flags}`) : null)),
-            hit.button,
-            state.settings.showMods ? el('div', { class: 'mods' }, ...modLines(item).map(([c, t]) => el('div', { class: c }, t))) : null);
+            item.icon ? el('img', { class: 'icon', src: item.icon, alt: '' }) : el('span', { class: 'icon' }),
+            el('div', { class: 'item' },
+                box ? el('slot', { name: box.slot }) : el('div', { class: `name r${item.frameType}` }, itemName(item)),
+                !box && state.settings.showMods ? el('div', { class: 'mods' }, ...modLines(item).map(([c, t]) => el('div', { class: c }, t))) : null,
+                extras.length && state.settings.showMods ? el('div', { class: 'extra' }, ...extras.map(t => el('span', {}, t))) : null),
+            el('div', { class: 'side' },
+                el('div', {},
+                    el('div', { class: 'price' }, listing.price ? priceKey(listing) : 'No price'),
+                    el('div', { class: 'meta' },
+                        ...from.map(s => { const t = el('span', { class: 'tag' }, s.name); t.style.setProperty('--c', s.color); return t; }),
+                        [!box && item.ilvl && `ilvl ${item.ilvl}`, sockets && `${sockets} socket${sockets > 1 ? 's' : ''}`, listing.account?.name].filter(Boolean).join(', '),
+                        ' ', hit.age, !box && flags ? el('span', { class: 'bad' }, ` ${flags}`) : null)),
+                hit.button));
+        if (box) host.append(box);
         card.style.setProperty('--c', from[0]?.color || '#666');
         hit.card?.remove();
         hit.card = card;
@@ -891,7 +1000,7 @@
             toggle('sound', 'Sound on a new hit'),
             toggle('vibrate', 'Vibrate on a new hit (Android)'),
             toggle('keepAwake', 'Keep the screen on while searching'),
-            toggle('showMods', 'Show item stats in the list', () => [...hits.values()].forEach(drawHit)),
+            toggle('showMods', 'Show the full item in the list', () => [...hits.values()].forEach(drawHit)),
             el('div', { class: 'foot' }, copy, `Version ${VERSION}`));
     }
 
