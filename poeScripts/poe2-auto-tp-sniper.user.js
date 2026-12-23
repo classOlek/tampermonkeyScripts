@@ -1,10 +1,9 @@
 // ==UserScript==
 // @name         poe2-auto-tp-sniper
 // @namespace    poe2-auto-tp-sniper
-// @version      1.1
+// @version      1.2
 // @description  Adds an "Auto-teleport" checkbox to PoE2 trade live search: clicks "Travel to Hideout" on a new hit as soon as it appears, and confirms "In demand. Teleport anyway?"
-// @match        https://pathofexile2.com/trade*
-// @match        https://www.pathofexile.com/trade2*
+// @match        https://pathofexile2.com/*
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
@@ -21,7 +20,7 @@
     const RESPONSE_TIMEOUT_MS = 10000;     // give up on a listing if its button stays stuck this long
     const MAX_LOG_LINES = 3000;
 
-    const VERSION = '1.1';
+    const VERSION = '1.2';
     const K_ENABLED = 'atp-enabled';         // sessionStorage: per tab, survives reload
     const K_LOG = 'atp-log';                 // sessionStorage: per tab, survives reload
     const K_PAUSE = 'atp-pause-until';       // localStorage: shared, so two live tabs do not fight each other
@@ -66,7 +65,7 @@
         const p = origFetch.apply(this, arguments);
         try {
             const path = new URL(typeof input === 'string' ? input : input.url || String(input), location.href).pathname;
-            const kind = /\/api\/trade2?\/whisper$/.test(path) ? 'TRAVEL' : /\/api\/trade2?\/fetch\//.test(path) ? 'ITEMS' : null;
+            const kind = /\/api\/trade\/whisper$/.test(path) ? 'TRAVEL' : /\/api\/trade\/fetch\//.test(path) ? 'ITEMS' : null;
             if (kind && (kind === 'TRAVEL' || isLive())) watchResponse(kind, p);
         } catch (e) { /* never break the site's request */ }
         return p;
