@@ -1,16 +1,18 @@
 // ==UserScript==
 // @name         PoE2 Trade - Hide "-1 Level from Corruption"
 // @namespace    poe2-trade-filters
-// @version      3.4
+// @version      3.5
 // @description  Hides "-1 Level from Corruption" listings and shows a side panel of sellers (by listing count) with a Travel to Hideout button
 // @match        https://pathofexile2.com/*
+// @updateURL    https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-trade-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-trade-helper.user.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
     'use strict';
-    console.log('[PoE2 trade helper] loaded v3.4');
+    console.log('[PoE2 trade helper] loaded v3.5');
 
     // ---------- Settings ----------
     // Use /-\d+ Level from Corruption/i to hide any negative level.

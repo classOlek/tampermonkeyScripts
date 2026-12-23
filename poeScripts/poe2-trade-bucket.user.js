@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         PoE2 Trade Bucket
 // @namespace    poe2-trade-bucket
-// @version      1.0
+// @version      1.1
 // @description  Keep many PoE2 trade searches in one bucket, run them all live with one button, and see every hit in one list. Optional auto-teleport per search. Works on phones.
 // @match        https://pathofexile2.com/*
+// @updateURL    https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-trade-bucket.user.js
+// @downloadURL  https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-trade-bucket.user.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
@@ -12,7 +14,7 @@
     'use strict';
 
     // ---------- Constants ----------
-    const VERSION = '1.0';
+    const VERSION = '1.1';
     const API = '/api/trade';
     const MAX_LIVE = 20;               // the trade site allows this many live searches at once
     const CONNECT_GAP_MS = 1500;       // pause between two connections, to stay clear of the site's limits

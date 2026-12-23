@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         poe2-auto-tp-sniper
 // @namespace    poe2-auto-tp-sniper
-// @version      1.2
+// @version      1.3
 // @description  Adds an "Auto-teleport" checkbox to PoE2 trade live search: clicks "Travel to Hideout" on a new hit as soon as it appears, and confirms "In demand. Teleport anyway?"
 // @match        https://pathofexile2.com/*
+// @updateURL    https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-auto-tp-sniper.user.js
+// @downloadURL  https://raw.githubusercontent.com/classOlek/tampermonkeyScripts/main/poeScripts/poe2-auto-tp-sniper.user.js
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
@@ -20,7 +22,7 @@
     const RESPONSE_TIMEOUT_MS = 10000;     // give up on a listing if its button stays stuck this long
     const MAX_LOG_LINES = 3000;
 
-    const VERSION = '1.2';
+    const VERSION = '1.3';
     const K_ENABLED = 'atp-enabled';         // sessionStorage: per tab, survives reload
     const K_LOG = 'atp-log';                 // sessionStorage: per tab, survives reload
     const K_PAUSE = 'atp-pause-until';       // localStorage: shared, so two live tabs do not fight each other
